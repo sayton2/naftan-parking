@@ -281,13 +281,26 @@ async function updateSpotInCloud(slot) {
     }
 }
 
+function hasGuestFields(slot) {
+    return Boolean(
+        fieldText(slot.orderNum) ||
+        fieldText(slot.lastName) ||
+        fieldText(slot.hotelNum) ||
+        fieldText(slot.phone) ||
+        fieldText(slot.carNumber) ||
+        fieldText(slot.carBrand) ||
+        fieldText(slot.notes)
+    );
+}
+
 function recalculateSystem() {
     const today = new Date();
     today.setHours(0,0,0,0);
 
     parkingSlots.forEach(slot => {
         if (!slot.start || !slot.end) {
-            slot.status = 'free';
+            // Даты необязательны: место с данными гостя считаем занятым.
+            slot.status = hasGuestFields(slot) ? 'busy' : 'free';
             return;
         }
 
@@ -327,7 +340,19 @@ function renderLayout() {
         if (slot.status === 'free') {
             label += `свободно<br><span class="dates">готово к заезду</span>`;
         } else {
-            label += `<span class="name">${slot.lastName || slot.orderNum || 'Занято'}</span><br><span class="dates">с ${formatDate(slot.start)} по ${formatDate(slot.end)}</span>`;
+            const carParts = [fieldText(slot.carBrand), fieldText(slot.carNumber)].filter(Boolean);
+            const carLine = carParts.length
+                ? `<br><span class="car">${carParts.join(' · ')}</span>`
+                : '';
+            const startLabel = formatDate(slot.start);
+            const endLabel = formatDate(slot.end);
+            let datesLine = '';
+            if (startLabel && endLabel) {
+                datesLine = `<br><span class="dates">с ${startLabel} по ${endLabel}</span>`;
+            } else if (startLabel || endLabel) {
+                datesLine = `<br><span class="dates">${startLabel || '—'} — ${endLabel || '—'}</span>`;
+            }
+            label += `<span class="name">${slot.lastName || slot.orderNum || 'Занято'}</span>${carLine}${datesLine}`;
         }
         
         card.innerHTML = label;
@@ -354,8 +379,23 @@ function handleSlotClick(id) {
     }
 }
 
-function openBookingFormDirect(slot) {
-    document.getElementById('modal-slot-info').innerText = `Место ${slot.id}, линия ${getLineName(slot.line)}. Заполните поля карточки гостя.`;
+function setBookingFormMode(mode) {
+    const title = document.querySelector('#booking-modal h2');
+    const btn = document.getElementById('btn-submit-booking');
+    if (mode === 'edit') {
+        if (title) title.textContent = 'Редактировать бронь';
+        if (btn) btn.textContent = 'Сохранить';
+    } else {
+        if (title) title.textContent = 'Забронировать место';
+        if (btn) btn.textContent = 'Забронировать';
+    }
+}
+
+function openBookingFormDirect(slot, mode = 'create') {
+    setBookingFormMode(mode);
+    document.getElementById('modal-slot-info').innerText = mode === 'edit'
+        ? `Место ${slot.id}, линия ${getLineName(slot.line)}. Исправьте данные и сохраните.`
+        : `Место ${slot.id}, линия ${getLineName(slot.line)}. Заполните поля карточки гостя.`;
     
     document.getElementById('input-orderNum').value = slot.orderNum || '';
     document.getElementById('input-lastName').value = slot.lastName || '';
@@ -372,7 +412,8 @@ function openBookingFormDirect(slot) {
 }
 
 function setupValidationListeners() {
-    // Кнопка в HTML disabled, пока нет обеих дат и одного из полей: заказ / фамилия / отель.
+    // Кнопка в HTML disabled, пока нет одного из полей: заказ / фамилия / отель.
+    // Даты заезда/выезда необязательны.
     const form = document.getElementById('booking-form');
     if (!form) return;
     form.addEventListener('input', validateForm);
@@ -383,14 +424,11 @@ function validateForm() {
     const orderNum = document.getElementById('input-orderNum')?.value.trim() || '';
     const lastName = document.getElementById('input-lastName')?.value.trim() || '';
     const hotelNum = document.getElementById('input-hotelNum')?.value.trim() || '';
-    const start = readPickerDate('input-start');
-    const end = readPickerDate('input-end');
 
-    const hasDates = start !== '' && end !== '';
     const hasOneRequiredField = orderNum !== '' || lastName !== '' || hotelNum !== '';
 
     const btn = document.getElementById('btn-submit-booking');
-    if (btn) btn.disabled = !(hasDates && hasOneRequiredField);
+    if (btn) btn.disabled = !hasOneRequiredField;
 }
 
 function fieldText(value) {
@@ -412,7 +450,11 @@ function isSlotCardComplete(slot) {
 
 function isIncompleteAlert(slot) {
     if (!slot || slot.id <= 15) return false;
-    const hasBooking = Boolean(normalizeDate(slot.start) || normalizeDate(slot.end));
+    const hasBooking = Boolean(
+        normalizeDate(slot.start) ||
+        normalizeDate(slot.end) ||
+        hasGuestFields(slot)
+    );
     return hasBooking && !isSlotCardComplete(slot);
 }
 
@@ -437,7 +479,7 @@ function renderIncompleteAlerts() {
         `;
         card.onclick = () => {
             activeSlotId = slot.id;
-            openBookingFormDirect(slot);
+            openBookingFormDirect(slot, 'edit');
         };
         container.appendChild(card);
     });
@@ -485,6 +527,13 @@ document.getElementById('btn-cancel-yes').onclick = async () => {
 
 document.getElementById('btn-cancel-no').onclick = () => {
     document.getElementById('cancel-modal').style.display = 'none';
+};
+
+document.getElementById('btn-edit-booking').onclick = () => {
+    const slot = parkingSlots.find(s => s.id === activeSlotId);
+    document.getElementById('cancel-modal').style.display = 'none';
+    if (!slot) return;
+    openBookingFormDirect(slot, 'edit');
 };
 
 document.getElementById('close-booking').onclick = () => {
